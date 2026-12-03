@@ -12,6 +12,7 @@
 #include "xdg/timer.h"
 
 using namespace xdg;
+using namespace particle_sim;
 
 namespace {
 
@@ -181,6 +182,28 @@ void transport_particle_event_based(EventSimulationData& sim_data)
   sim_data.cell_tracks.assign(num_volumes, 0.0);
   const auto cell_track_bytes = static_cast<std::size_t>(num_volumes) * sizeof(double);
 
+  // Boundary metadata does not change during transport. Convert it once on the
+  // host before uploading the table to the target device.
+  const auto h_surface_bcs_table =
+    make_surface_boundary_condition_table(
+      *sim_data.xdg_->mesh_manager());
+  const std::size_t boundary_table_bytes =
+    h_surface_bcs_table.size() * sizeof(BoundaryCondition);
+
+  sim_data.d_surface_bcs_table =
+    static_cast<BoundaryCondition*>(
+      omp_target_alloc(boundary_table_bytes, sim_data.gpu_id));
+
+  if (omp_target_memcpy(sim_data.d_surface_bcs_table,
+                        h_surface_bcs_table.data(),
+                        boundary_table_bytes,
+                        0,
+                        0,
+                        sim_data.gpu_id,
+                        sim_data.host_id) != 0) {
+    fatal_error("Failed to initialize device surface boundary-condition table.");
+  }
+
   sim_data.device_cell_tracks = static_cast<double*>(
     omp_target_alloc(cell_track_bytes, sim_data.gpu_id));
   if (!sim_data.device_cell_tracks) {
@@ -292,6 +315,11 @@ void transport_particle_event_based(EventSimulationData& sim_data)
   sim_data.surface_crossing_queue.release();
   sim_data.collision_queue.release();
 
+  if (sim_data.d_surface_bcs_table) {
+    omp_target_free(sim_data.d_surface_bcs_table, sim_data.gpu_id);
+    sim_data.d_surface_bcs_table = nullptr;
+  }
+
   if (sim_data.device_last_queried_launch_by_volume) {
     omp_target_free(sim_data.device_last_queried_launch_by_volume, sim_data.gpu_id);
     sim_data.device_last_queried_launch_by_volume = nullptr;
@@ -374,7 +402,7 @@ void process_init_events(EventSimulationData& sim_data)
   for (int i = 0; i < n_particles; ++i) {
     std::uint32_t rng_state = seed ^ static_cast<std::uint32_t>(i);
     double direction[3];
-    event_sim::random::random_unit_dir_lcg(rng_state, direction);
+    particle_sim::random::random_unit_dir_lcg(rng_state, direction);
 
     Direction u;
     u.x = direction[0];
@@ -464,7 +492,6 @@ void process_advance_particle_events(EventSimulationData& sim_data)
     ray_hits[i].primitive = ID_NONE;
     ray_hits[i].point_in_volume = OUTSIDE;
     ray_hits[i].next_volume = ID_NONE;
-    ray_hits[i].boundary_condition = static_cast<std::int32_t>(UNSET);
     ray_hits[i].normal[0] = 0.0;
     ray_hits[i].normal[1] = 0.0;
     ray_hits[i].normal[2] = 0.0;
@@ -546,10 +573,12 @@ void process_advance_particle_events(EventSimulationData& sim_data)
 
   // Get the device pointer to the cell tracks map for atomic updates
   double* device_cell_tracks = sim_data.device_cell_tracks;
+  auto* d_surface_bcs_table = sim_data.d_surface_bcs_table;
 
   timer.start();
   #pragma omp target teams distribute parallel for device(gpu_id) \
-    is_device_ptr(device_particles, ray_hits, device_cell_tracks) \
+    is_device_ptr(device_particles, ray_hits, device_cell_tracks, \
+                  d_surface_bcs_table) \
     firstprivate(advance_queue, surface_crossing_queue, collision_queue, \
                  use_collision_distance_limit, record_lost_particles, \
                  lost_particle_bank)
@@ -585,11 +614,12 @@ void process_advance_particle_events(EventSimulationData& sim_data)
     }
 
     if (surface_before_collision) {
+      const auto boundary_condition = d_surface_bcs_table[hit.surface];
       p.store_surface_crossing(
         hit.surface,
         hit.distance,
         hit.next_volume,
-        static_cast<SurfaceBoundaryCondition>(hit.boundary_condition),
+        boundary_condition,
         hit.normal);
     } else {
       // A bounded miss means the sampled collision occurs before the next
@@ -598,7 +628,7 @@ void process_advance_particle_events(EventSimulationData& sim_data)
       p.surface_hit_ = ID_NONE;
       p.surface_hit_distance_ = INFTY;
       p.next_volume_ = ID_NONE;
-      p.boundary_condition_ = UNSET;
+      p.boundary_condition_ = BoundaryCondition::UNSET;
     }
 
     // Get the volume to score and the tracklength to add

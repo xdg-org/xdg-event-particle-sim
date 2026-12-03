@@ -7,6 +7,7 @@
 #include "xdg/constants.h"
 #include "xdg/vec3da.h"
 
+#include "boundary_conditions.h"
 #include "random_lcg.h"
 
 using namespace xdg;
@@ -16,6 +17,8 @@ using namespace xdg;
 #endif
 
 struct EventParticle {
+  using BoundaryCondition = particle_sim::BoundaryCondition;
+
   void initialize(uint32_t id,
                   std::uint32_t rng_state,
                   Position r,
@@ -35,7 +38,7 @@ struct EventParticle {
     collision_distance_ = INFTY;
     last_surface_hit_ = ID_NONE;
     next_volume_ = ID_NONE;
-    boundary_condition_ = UNSET;
+    boundary_condition_ = BoundaryCondition::UNSET;
     surface_normal_.x = 0.0;
     surface_normal_.y = 0.0;
     surface_normal_.z = 0.0;
@@ -48,7 +51,7 @@ struct EventParticle {
 
   void sample_collision_distance(double mfp)
   {
-    collision_distance_ = -std::log(1.0 - event_sim::random::rand01(rng_state_)) * mfp;
+    collision_distance_ = -std::log(1.0 - particle_sim::random::rand01(rng_state_)) * mfp;
   }
 
   double advance()
@@ -70,7 +73,7 @@ struct EventParticle {
     n_events_++;
 
     double direction[3];
-    event_sim::random::random_unit_dir_lcg(rng_state_, direction);
+    particle_sim::random::random_unit_dir_lcg(rng_state_, direction);
     u_.x = direction[0];
     u_.y = direction[1];
     u_.z = direction[2];
@@ -79,7 +82,7 @@ struct EventParticle {
     surface_hit_distance_ = INFTY;
     last_surface_hit_ = ID_NONE;
     next_volume_ = ID_NONE;
-    boundary_condition_ = UNSET;
+    boundary_condition_ = BoundaryCondition::UNSET;
     surface_normal_.x = 0.0;
     surface_normal_.y = 0.0;
     surface_normal_.z = 0.0;
@@ -88,7 +91,7 @@ struct EventParticle {
   void store_surface_crossing(MeshID surface,
                               double distance,
                               MeshID next_volume,
-                              SurfaceBoundaryCondition boundary_condition,
+                              BoundaryCondition boundary_condition,
                               const double normal[3])
   {
     surface_hit_ = surface;
@@ -106,7 +109,7 @@ struct EventParticle {
     n_events_++;
 
     switch (boundary_condition_) {
-    case SurfaceBoundaryCondition::TRANSMISSION:
+    case BoundaryCondition::TRANSMISSION:
       volume_ = next_volume_;
 
       // TODO: Restore optional implicit-complement graveyard handling.
@@ -115,11 +118,11 @@ struct EventParticle {
       }
       break;
 
-    case SurfaceBoundaryCondition::VACUUM:
+    case BoundaryCondition::VACUUM:
       alive_ = false;
       break;
 
-    case SurfaceBoundaryCondition::REFLECTIVE: {
+    case BoundaryCondition::REFLECTIVE: {
       const double nx = surface_normal_.x;
       const double ny = surface_normal_.y;
       const double nz = surface_normal_.z;
@@ -142,7 +145,7 @@ struct EventParticle {
       break;
     }
 
-    case SurfaceBoundaryCondition::UNSET:
+    case BoundaryCondition::UNSET:
     default:
       alive_ = false;
       break;
@@ -159,7 +162,7 @@ struct EventParticle {
   double collision_distance_ {INFTY};
   MeshID last_surface_hit_ {ID_NONE};
   MeshID next_volume_ {ID_NONE};
-  SurfaceBoundaryCondition boundary_condition_ {UNSET};
+  BoundaryCondition boundary_condition_ {BoundaryCondition::UNSET};
   Direction surface_normal_ {0.0};
 
   std::uint32_t rng_state_ {0};

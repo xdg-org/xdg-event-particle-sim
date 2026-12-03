@@ -12,6 +12,7 @@
 #include "device_append_queue.h"
 #include "event_particle.h"
 #include "particle_event_queue.h"
+#include "boundary_conditions.h"
 
 using namespace xdg;
 
@@ -81,6 +82,7 @@ struct EventSimulationData {
   std::vector<double> cell_tracks;
   double* device_cell_tracks {nullptr};
   bool enable_collision_distance_limit_ {false};
+  particle_sim::BoundaryCondition* d_surface_bcs_table {nullptr};
 
   uint32_t max_particles_in_flight_ {100000000};
   EventParticle* device_particles {nullptr};

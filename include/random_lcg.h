@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace event_sim::random {
+namespace particle_sim::random {
 
 #ifdef _OPENMP
 #pragma omp declare target
@@ -38,6 +38,6 @@ inline void random_unit_dir_lcg(std::uint32_t& state, double direction[3])
 #pragma omp end declare target
 #endif
 
-} // namespace event_sim::random
+} // namespace particle_sim::random
 
 #endif // EVENT_SIM_RANDOM_LCG_H

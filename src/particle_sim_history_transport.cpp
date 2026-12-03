@@ -2,11 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 
 #include <omp.h>
 
+#include "boundary_conditions.h"
 #include "event_particle.h"
 #include "random_lcg.h"
 
@@ -15,27 +15,7 @@
 #include "xdg/timer.h"
 
 using namespace xdg;
-
-namespace {
-
-SurfaceBoundaryCondition parse_boundary_condition(const std::string& value,
-                                                   MeshID surface)
-{
-  if (value == "transmission") {
-    return SurfaceBoundaryCondition::TRANSMISSION;
-  }
-  if (value == "vacuum") {
-    return SurfaceBoundaryCondition::VACUUM;
-  }
-  if (value == "reflecting" || value == "reflective") {
-    return SurfaceBoundaryCondition::REFLECTIVE;
-  }
-
-  fatal_error("Unsupported boundary condition '{}' on surface {}", value, surface);
-  return SurfaceBoundaryCondition::UNSET;
-}
-
-} // namespace
+using namespace particle_sim;
 
 void transport_particle_history_based(HistorySimulationData& sim_data)
 {
@@ -71,17 +51,8 @@ void transport_particle_history_based(HistorySimulationData& sim_data)
   const auto tally_size = static_cast<std::size_t>(mesh_manager->next_volume_id());
   sim_data.cell_tracks.assign(tally_size, 0.0);
 
-  // Boundary metadata does not change during transport. Convert it once on the
-  // host rather than performing map/string lookups in every particle history.
-  std::vector<SurfaceBoundaryCondition> boundary_conditions(
-    static_cast<std::size_t>(mesh_manager->next_surface_id()),
-    SurfaceBoundaryCondition::UNSET);
-  for (const MeshID surface : mesh_manager->surfaces()) {
-    const auto property = mesh_manager->get_surface_property(
-      surface, PropertyType::BOUNDARY_CONDITION);
-    boundary_conditions.at(static_cast<std::size_t>(surface)) =
-      parse_boundary_condition(property.value, surface);
-  }
+  const auto boundary_conditions =
+    make_surface_boundary_condition_table(*mesh_manager);
 
   const int requested_threads = omp_get_max_threads();
   sim_data.num_threads_ = requested_threads;
@@ -112,7 +83,7 @@ void transport_particle_history_based(HistorySimulationData& sim_data)
     for (std::uint32_t i = 0; i < sim_data.n_particles_; ++i) {
       std::uint32_t rng_state = sim_data.seed_ ^ i;
       double initial_direction[3];
-      event_sim::random::random_unit_dir_lcg(rng_state, initial_direction);
+      particle_sim::random::random_unit_dir_lcg(rng_state, initial_direction);
       const Direction direction {
         initial_direction[0], initial_direction[1], initial_direction[2]
       };
@@ -151,12 +122,14 @@ void transport_particle_history_based(HistorySimulationData& sim_data)
         const auto boundary_condition =
           boundary_conditions[static_cast<std::size_t>(surface)];
         MeshID next_volume = ID_NONE;
-        if (boundary_condition == SurfaceBoundaryCondition::TRANSMISSION) {
+        if (boundary_condition ==
+            BoundaryCondition::TRANSMISSION) {
           next_volume = mesh_manager->next_volume(particle.volume_, surface);
         }
 
         double normal[3] {0.0, 0.0, 0.0};
-        if (boundary_condition == SurfaceBoundaryCondition::REFLECTIVE) {
+        if (boundary_condition ==
+            BoundaryCondition::REFLECTIVE) {
           const Position hit_position {
             particle.r_.x + surface_distance * particle.u_.x,
             particle.r_.y + surface_distance * particle.u_.y,
