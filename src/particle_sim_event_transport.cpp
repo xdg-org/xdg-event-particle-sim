@@ -499,15 +499,14 @@ void process_advance_particle_events(EventSimulationData& sim_data)
   timer.stop();
   sim_data.profiling.advance_pack_rays_s += timer.elapsed();
 
-  XDGRayHitBuffer active_hits;
-  active_hits.device_storage = ray_hits;
-  active_hits.count = static_cast<std::size_t>(n_advance);
-  active_hits.device_id = sim_data.ray_hits.device_id;
+  const std::size_t allocated_count = sim_data.ray_hits.count;
+  sim_data.ray_hits.count = static_cast<std::size_t>(n_advance);
 
   timer.reset();
   timer.start();
-  sim_data.xdg_->ray_fire_batch(active_hits);
+  sim_data.xdg_->ray_fire_batch(sim_data.ray_hits);
   timer.stop();
+  sim_data.ray_hits.count = allocated_count;
   const double launch_ray_trace_s = timer.elapsed();
   sim_data.profiling.total_ray_trace_s += launch_ray_trace_s;
 
