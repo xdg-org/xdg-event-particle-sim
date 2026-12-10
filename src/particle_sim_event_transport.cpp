@@ -173,7 +173,7 @@ void transport_particle_event_based(EventSimulationData& sim_data)
     fatal_error("Event particle refill is not implemented; n_particles must be <= max_particles_in_flight");
   }
 
-  sim_data.ray_hits = sim_data.xdg_->allocate_ray_hits(sim_data.n_particles_);
+  sim_data.ray_hits = sim_data.xdg_->allocate_rayhit_buffer(sim_data.n_particles_);
   sim_data.gpu_id = sim_data.ray_hits.device_id;
   sim_data.host_id = omp_get_initial_device();
 
@@ -370,7 +370,7 @@ void transport_particle_event_based(EventSimulationData& sim_data)
   omp_target_free(sim_data.device_particles, sim_data.gpu_id);
   sim_data.device_particles = nullptr;
 
-  sim_data.xdg_->free_ray_hits(sim_data.ray_hits);
+  sim_data.ray_hits.release();
 
   transport_timer.stop();
   sim_data.profiling.transport_s += transport_timer.elapsed();
@@ -432,7 +432,7 @@ void process_advance_particle_events(EventSimulationData& sim_data)
   sim_data.profiling.rays_traced += static_cast<std::uint64_t>(n_advance);
 
   EventParticle* device_particles = sim_data.device_particles;
-  XDGRayHit* ray_hits = sim_data.ray_hits.data;
+  XDGRayHit* ray_hits = sim_data.ray_hits.device_storage;
   auto advance_queue = sim_data.advance_particle_queue.get_device_data();
   auto surface_crossing_queue = sim_data.surface_crossing_queue.get_device_data();
   auto collision_queue = sim_data.collision_queue.get_device_data();
@@ -499,16 +499,14 @@ void process_advance_particle_events(EventSimulationData& sim_data)
   timer.stop();
   sim_data.profiling.advance_pack_rays_s += timer.elapsed();
 
-  XDGRayHitBuffer active_hits {
-    sim_data.ray_hits.data,
-    static_cast<std::size_t>(n_advance),
-    sim_data.ray_hits.device_id
-  };
+  const std::size_t allocated_count = sim_data.ray_hits.count;
+  sim_data.ray_hits.count = static_cast<std::size_t>(n_advance);
 
   timer.reset();
   timer.start();
-  sim_data.xdg_->ray_fire_batch(active_hits);
+  sim_data.xdg_->ray_fire_batch(sim_data.ray_hits);
   timer.stop();
+  sim_data.ray_hits.count = allocated_count;
   const double launch_ray_trace_s = timer.elapsed();
   sim_data.profiling.total_ray_trace_s += launch_ray_trace_s;
 
